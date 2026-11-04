@@ -111,6 +111,119 @@ local function fill_offers(market)
   end
 end
 
+local MAP_TAG_LOCALE = {"planet-market.map-tag"}
+local MAP_TAG_FALLBACK = "Market"
+
+local function ensure_storage()
+  storage.setup_markets = storage.setup_markets or {}
+  storage.pending_map_tags = storage.pending_map_tags or {}
+  storage.map_tag_translations = storage.map_tag_translations or {}
+end
+
+local function first_connected_player()
+  local players = game.connected_players
+  for i = 1, #players do
+    if players[i].valid then
+      return players[i]
+    end
+  end
+  return nil
+end
+
+local function tag_ref(tag)
+  return {
+    force = tag.force.name,
+    tag_number = tag.tag_number,
+    surface_index = tag.surface.index,
+  }
+end
+
+local function find_chart_tag(info)
+  local force = game.forces[info.force]
+  local surface = game.get_surface(info.surface_index)
+  if not force or not surface then
+    return nil
+  end
+  local tags = force.find_chart_tags(surface)
+  for i = 1, #tags do
+    local tag = tags[i]
+    if tag.valid and tag.tag_number == info.tag_number then
+      return tag
+    end
+  end
+  return nil
+end
+
+local function remember_pending_tag(tag)
+  ensure_storage()
+  local pending = storage.pending_map_tags
+  for i = 1, #pending do
+    if pending[i].tag_number == tag.tag_number and pending[i].force == tag.force.name then
+      return
+    end
+  end
+  pending[#pending + 1] = tag_ref(tag)
+end
+
+local function request_tag_text(tag)
+  if not tag or not tag.valid then
+    return
+  end
+  local player = first_connected_player()
+  if not player then
+    remember_pending_tag(tag)
+    return
+  end
+  local id = player.request_translation(MAP_TAG_LOCALE)
+  if not id then
+    remember_pending_tag(tag)
+    return
+  end
+  ensure_storage()
+  storage.map_tag_translations[id] = tag_ref(tag)
+end
+
+local function flush_pending_map_tags()
+  ensure_storage()
+  local pending = storage.pending_map_tags
+  if #pending == 0 or not first_connected_player() then
+    return
+  end
+  storage.pending_map_tags = {}
+  for i = 1, #pending do
+    request_tag_text(find_chart_tag(pending[i]))
+  end
+end
+
+local function is_market_coin_tag(tag)
+  return tag.valid and tag.icon and tag.icon.name == "coin"
+end
+
+local function refresh_map_tag_texts()
+  local force = game.forces.player
+  if not force then
+    return
+  end
+  for _, surface in pairs(game.surfaces) do
+    local markets = surface.find_entities_filtered{name = "market"}
+    for i = 1, #markets do
+      local market = markets[i]
+      if market.valid then
+        local position = market.position
+        local tags = force.find_chart_tags(surface, {
+          {position.x - 2, position.y - 2},
+          {position.x + 2, position.y + 2},
+        })
+        for j = 1, #tags do
+          if is_market_coin_tag(tags[j]) then
+            request_tag_text(tags[j])
+          end
+        end
+      end
+    end
+  end
+end
+
 local function draw_coin_marker(market)
   rendering.draw_sprite{
     sprite = "item/coin",
@@ -136,11 +249,14 @@ local function add_map_tag(market)
   if existing and #existing > 0 then
     return
   end
-  force.add_chart_tag(surface, {
+  local tag = force.add_chart_tag(surface, {
     position = position,
     icon = {type = "item", name = "coin"},
-    text = "市场",
+    text = MAP_TAG_FALLBACK,
   })
+  if tag then
+    request_tag_text(tag)
+  end
 end
 
 local function mark_setup(market)
@@ -261,7 +377,7 @@ local function apply_speed_tweaks()
 end
 
 local function on_init()
-  storage.setup_markets = storage.setup_markets or {}
+  ensure_storage()
   disable_techs()
   apply_speed_tweaks()
   ensure_all_markets()
@@ -279,11 +395,12 @@ local function refresh_all_market_offers()
 end
 
 local function on_configuration_changed()
-  storage.setup_markets = storage.setup_markets or {}
+  ensure_storage()
   disable_techs()
   apply_speed_tweaks()
   ensure_all_markets()
   refresh_all_market_offers()
+  refresh_map_tag_texts()
 end
 
 script.on_init(on_init)
@@ -292,6 +409,26 @@ script.on_configuration_changed(on_configuration_changed)
 script.on_event(defines.events.on_surface_created, function(event)
   local surface = game.get_surface(event.surface_index)
   ensure_market_on_surface(surface)
+end)
+
+script.on_event(defines.events.on_player_joined_game, function()
+  flush_pending_map_tags()
+end)
+
+script.on_event(defines.events.on_string_translated, function(event)
+  ensure_storage()
+  local info = storage.map_tag_translations[event.id]
+  if not info then
+    return
+  end
+  storage.map_tag_translations[event.id] = nil
+  if not event.translated then
+    return
+  end
+  local tag = find_chart_tag(info)
+  if tag then
+    tag.text = event.result
+  end
 end)
 
 local built_events = {
