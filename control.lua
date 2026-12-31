@@ -53,7 +53,7 @@ local DISABLED_TECHS_BASE = {
   "follower-robot-count-5",
 }
 
-local DISABLED_TECHS_SPACE_AGE = {
+local LEGACY_SPACE_AGE_TECHS = {
   "artillery",
   "artillery-shell-damage-1",
   "artillery-shell-range-1",
@@ -118,6 +118,10 @@ local function ensure_storage()
   storage.setup_markets = storage.setup_markets or {}
   storage.pending_map_tags = storage.pending_map_tags or {}
   storage.map_tag_translations = storage.map_tag_translations or {}
+  storage.applied_speed_tweaks = storage.applied_speed_tweaks or {
+    character_running = 0,
+    manual_crafting = 0,
+  }
 end
 
 local function first_connected_player()
@@ -356,28 +360,39 @@ local function disable_techs()
       tech.enabled = false
     end
   end
-  if script.active_mods["space-age"] then
-    for i = 1, #DISABLED_TECHS_SPACE_AGE do
-      local tech = force.technologies[DISABLED_TECHS_SPACE_AGE[i]]
-      if tech then
-        tech.enabled = false
-      end
+end
+
+local function restore_legacy_effects()
+  local force = game.forces.player
+  for i = 1, #LEGACY_SPACE_AGE_TECHS do
+    local tech = force.technologies[LEGACY_SPACE_AGE_TECHS[i]]
+    if tech then
+      tech.enabled = true
     end
   end
+  force.reset_technology_effects()
+  storage.applied_speed_tweaks.character_running = 0
+  storage.applied_speed_tweaks.manual_crafting = 0
 end
 
 local function apply_speed_tweaks()
-  if not settings.startup["planet-market-speed-tweaks"].value then
-    return
-  end
   local force = game.forces.player
-  force.worker_robots_speed_modifier = 1.0
-  force.character_running_speed_modifier = 0.8
-  force.manual_crafting_speed_modifier = 4.0
+  local applied = storage.applied_speed_tweaks
+  local running_bonus = 0
+  local crafting_bonus = 0
+  if settings.startup["planet-market-speed-tweaks"].value then
+    running_bonus = 0.8
+    crafting_bonus = 4.0
+  end
+  force.character_running_speed_modifier = force.character_running_speed_modifier - applied.character_running + running_bonus
+  force.manual_crafting_speed_modifier = force.manual_crafting_speed_modifier - applied.manual_crafting + crafting_bonus
+  applied.character_running = running_bonus
+  applied.manual_crafting = crafting_bonus
 end
 
 local function on_init()
   ensure_storage()
+  storage.legacy_effects_restored = true
   disable_techs()
   apply_speed_tweaks()
   ensure_all_markets()
@@ -394,8 +409,13 @@ local function refresh_all_market_offers()
   end
 end
 
-local function on_configuration_changed()
+local function on_configuration_changed(change_data)
   ensure_storage()
+  local mod_change = change_data.mod_changes["planet-market"]
+  if mod_change and mod_change.old_version and not storage.legacy_effects_restored then
+    restore_legacy_effects()
+    storage.legacy_effects_restored = true
+  end
   disable_techs()
   apply_speed_tweaks()
   ensure_all_markets()

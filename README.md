@@ -17,8 +17,8 @@ Factorio 2.1 mod. Spawns a coin market near each planet spawn so you can buy arm
 
 - Auto-spawn markets
 - Coins paid each minute (`0` disables payout)
-- Optional tech disables (off by default)
-- Optional speed / crafting bonuses (off by default)
+- Optional follower robot count tech disables (off by default)
+- Optional character running / manual crafting bonuses (off by default)
 
 ## Install from source
 
